@@ -288,6 +288,19 @@ export function DonorPortal() {
       return;
     }
 
+    const expiryDate = expiresAt ? new Date(expiresAt) : null;
+    if (!expiryDate || Number.isNaN(expiryDate.getTime())) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        expires_at: "Choose a valid best-before date and time.",
+      }));
+      setSubmitBanner({
+        tone: "urgent",
+        text: "Fix the highlighted fields before posting.",
+      });
+      return;
+    }
+
     const parsed = donationFormSchema.safeParse({
       title,
       description,
@@ -298,7 +311,7 @@ export function DonorPortal() {
       area,
       lat: selectedZone.lat,
       lng: selectedZone.lng,
-      expires_at: new Date(expiresAt).toISOString(),
+      expires_at: expiryDate.toISOString(),
       hygiene_notes: hygieneNotes,
       ai_assisted: aiAssisted,
     });

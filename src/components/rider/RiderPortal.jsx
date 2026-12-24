@@ -62,13 +62,7 @@ export function RiderPortal() {
       (impactRes.data ?? []).forEach((l) => certMap.set(l.dispatch_id, l.certificate_code));
 
       const items = (dispRes.data ?? [])
-        .filter(
-          (d) =>
-            d.pickup_mode === "rider" ||
-            d.rider_id === riderId ||
-            d.status === "accepted" ||
-            d.status === "picked_up"
-        )
+        .filter((d) => d.pickup_mode === "rider")
         .map((disp) => {
           const don = donMap.get(disp.donation_id);
           const donor = don ? profMap.get(don.donor_id) : undefined;

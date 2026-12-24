@@ -110,6 +110,21 @@ begin
     );
   end if;
 
+  -- Expiry guard: never match or create dispatches for an expired donation
+  if v_donation.expires_at <= pg_catalog.now() then
+    update public.donations
+    set status = 'expired'
+    where id = v_donation.id;
+
+    return pg_catalog.jsonb_build_object(
+      'donation_id', v_donation.id,
+      'status', 'expired',
+      'allocated_servings', 0,
+      'servings_remaining', v_donation.servings_remaining,
+      'dispatches_created', 0
+    );
+  end if;
+
   v_remaining := v_donation.servings_remaining;
   v_is_night := (
     extract(hour from (pg_catalog.now() at time zone 'Asia/Karachi'))::integer >= 20
@@ -250,6 +265,7 @@ set search_path = ''
 as $$
 declare
   v_donation_id uuid;
+  v_donation public.donations%rowtype;
   v_dispatch public.dispatches%rowtype;
   v_rematch jsonb;
 begin
@@ -269,7 +285,8 @@ begin
   end if;
 
   -- Lock order step 1: donations
-  perform 1
+  select *
+  into v_donation
   from public.donations
   where id = v_donation_id
   for update;
@@ -307,6 +324,23 @@ begin
   set remaining_capacity = least(total_capacity, remaining_capacity + v_dispatch.assigned_servings)
   where profile_id = v_dispatch.ngo_id;
 
+  -- Only rematch if the donation has not expired
+  if v_donation.expires_at <= pg_catalog.now() then
+    update public.donations
+    set
+      servings_remaining = least(servings_total, servings_remaining + v_dispatch.assigned_servings),
+      status = 'expired'
+    where id = v_dispatch.donation_id;
+
+    return pg_catalog.jsonb_build_object(
+      'dispatch_id', p_dispatch_id,
+      'escalated', true,
+      'previous_ngo_id', v_dispatch.ngo_id,
+      'expired', true,
+      'rematch', null
+    );
+  end if;
+
   -- Return servings back to donation
   update public.donations
   set
@@ -321,6 +355,7 @@ begin
     'dispatch_id', p_dispatch_id,
     'escalated', true,
     'previous_ngo_id', v_dispatch.ngo_id,
+    'expired', false,
     'rematch', v_rematch
   );
 end;

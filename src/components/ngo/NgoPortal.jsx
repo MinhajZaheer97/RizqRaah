@@ -220,7 +220,7 @@ export function NgoPortal() {
 
     try {
       const supabase = createClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("dispatches")
         .update({
           status: "accepted",
@@ -228,9 +228,20 @@ export function NgoPortal() {
           rider_id: assignedRiderId,
           accepted_at: new Date().toISOString(),
         })
-        .eq("id", item.id);
+        .eq("id", item.id)
+        .eq("status", "matched")
+        .select("id");
 
       if (error) throw error;
+      if (!data || data.length === 0) {
+        setBanner({
+          tone: "warn",
+          text: "This match is no longer available (already accepted, rejected, or timed out). Refreshing queue.",
+        });
+        await fetchData();
+        return;
+      }
+
       setBanner({
         tone: "brand",
         text:
@@ -264,6 +275,11 @@ export function NgoPortal() {
 
       if (!data.escalated) {
         setBanner({ tone: "warn", text: data.reason ?? "Dispatch could not be escalated." });
+      } else if (data.expired) {
+        setBanner({
+          tone: "warn",
+          text: `${reason === "timed_out" ? "Timeout simulated" : "Dispatch rejected"}. Capacity restored to ${activeHub?.profile.org_name ?? "hub"}, and the donation was marked expired (no rematch created).`,
+        });
       } else if (data.rematch && data.rematch.dispatches_created > 0) {
         setBanner({
           tone: "brand",

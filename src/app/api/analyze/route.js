@@ -66,8 +66,16 @@ export async function POST(request) {
   }
 
   const { text, imageBase64, mimeType } = reqParsed.data;
+  const pktNow = new Intl.DateTimeFormat("en-PK", {
+    timeZone: "Asia/Karachi",
+    dateStyle: "full",
+    timeStyle: "short",
+  }).format(new Date());
+
   const parts = [
-    { text: `${SYSTEM_PROMPT}\n\nUser input: ${text || "Analyze the attached food photo."}` },
+    {
+      text: `${SYSTEM_PROMPT}\n\nCurrent local time in Karachi (Asia/Karachi, PKT): ${pktNow}.\nCalculate "expiry_hours_from_now" accurately relative to this current PKT time (if the mentioned time like "raat 11 baje tak" has already passed today, assume the next upcoming occurrence).\n\nUser input: ${text || "Analyze the attached food photo."}`,
+    },
   ];
 
   if (imageBase64) {
