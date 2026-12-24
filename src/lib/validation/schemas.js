@@ -78,6 +78,26 @@ export const aiAnalyzeResultSchema = z.object({
   expiry_hours_from_now: z.coerce.number().min(0.5).max(48).default(3),
   expiry_risk: z.enum(["low", "medium", "high"]).default("medium"),
   hygiene_notes: z.string().trim().max(400).default("Keep containers sealed and covered."),
+  // Optional weather-aware food-safety guard fields (never break main safeParse)
+  safety_risk: z
+    .preprocess((val) => {
+      if (typeof val !== "string") return val;
+      const lower = val.trim().toLowerCase();
+      return lower === "medium" ? "moderate" : lower;
+    }, z.enum(["low", "moderate", "high"]).optional())
+    .catch(undefined),
+  recommended_max_minutes: z
+    .preprocess((val) => {
+      if (val === null || val === undefined || val === "") return undefined;
+      return val;
+    }, z.coerce.number().int().min(0).max(2880).optional())
+    .catch(undefined),
+  safety_advice: z
+    .preprocess((val) => (val === null || val === "" ? undefined : val), z.string().trim().max(280).optional())
+    .catch(undefined),
+  suitable_for: z
+    .preprocess((val) => (val === null || val === "" ? undefined : val), z.enum(["human_consumption", "animal_feed_or_compost"]).optional())
+    .catch(undefined),
 });
 
 export const ngoCapacitySchema = z.object({

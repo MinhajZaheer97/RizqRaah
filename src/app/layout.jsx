@@ -1,5 +1,5 @@
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
-import { DemoRoleProvider } from "@/contexts/DemoRoleContext";
+import { AuthProvider } from "@/components/auth/AuthProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import "./globals.css";
 
@@ -30,9 +30,9 @@ export default function RootLayout({ children }) {
       className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
       <body>
-        <DemoRoleProvider>
+        <AuthProvider>
           <AppShell>{children}</AppShell>
-        </DemoRoleProvider>
+        </AuthProvider>
       </body>
     </html>
   );

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Loader2,
@@ -11,6 +12,7 @@ import {
   Truck,
   UserCheck,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -19,7 +21,6 @@ import { ExpiryCountdown } from "@/components/domain/ExpiryCountdown";
 import { MatchScoreBadge } from "@/components/domain/MatchScoreBadge";
 import { QrDisplay } from "@/components/qr/QrDisplay";
 import { QrScannerModal } from "@/components/qr/QrScannerModal";
-import { DEMO_PROFILES } from "@/lib/constants/karachi";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { formatHourLabel } from "@/lib/utils/format";
 import { ngoCapacitySchema } from "@/lib/validation/schemas";
@@ -27,10 +28,11 @@ import { ngoCapacitySchema } from "@/lib/validation/schemas";
 const ALL_CATEGORIES = ["Cooked", "Bakery", "Dry", "Ration"];
 
 export function NgoPortal() {
+  const { profile, ngoProfile, refreshProfile } = useAuth();
   const configured = isSupabaseConfigured();
-  const [hubs, setHubs] = useState([]);
-  const [selectedNgoId, setSelectedNgoId] = useState(DEMO_PROFILES.ngo.id);
-  const [riders, setRiders] = useState([]);
+  const ngoId = profile?.id ?? null;
+
+  const [hubMeta, setHubMeta] = useState(ngoProfile ?? null);
   const [dispatches, setDispatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState(null);
@@ -38,11 +40,13 @@ export function NgoPortal() {
 
   // Capacity editor state
   const [editingCap, setEditingCap] = useState(false);
-  const [totalCap, setTotalCap] = useState("150");
-  const [remainingCap, setRemainingCap] = useState("150");
-  const [openUntil, setOpenUntil] = useState("2");
-  const [nightPickupOk, setNightPickupOk] = useState(true);
-  const [categories, setCategories] = useState(ALL_CATEGORIES);
+  const [totalCap, setTotalCap] = useState(String(ngoProfile?.total_capacity ?? 100));
+  const [remainingCap, setRemainingCap] = useState(String(ngoProfile?.remaining_capacity ?? 100));
+  const [openUntil, setOpenUntil] = useState(String(ngoProfile?.open_until_hour ?? 2));
+  const [nightPickupOk, setNightPickupOk] = useState(ngoProfile?.night_pickup_ok ?? true);
+  const [categories, setCategories] = useState(
+    ngoProfile?.accepted_categories ?? ALL_CATEGORIES
+  );
   const [savingCap, setSavingCap] = useState(false);
 
   // Pickup mode selection per matched dispatch
@@ -51,63 +55,54 @@ export function NgoPortal() {
   // Self-pickup delivery verification modal
   const [verifyDispatch, setVerifyDispatch] = useState(null);
 
-  const activeHub = hubs.find((h) => h.profile.id === selectedNgoId) ?? hubs[0] ?? null;
-
   const fetchData = useCallback(async () => {
-    if (!configured) {
+    if (!configured || !ngoId) {
       setLoading(false);
       return;
     }
 
     try {
       const supabase = createClient();
-      const [profRes, ngoRes, dispRes, donRes, impactRes] = await Promise.all([
-        supabase.from("profiles").select("*"),
-        supabase.from("ngo_profiles").select("*"),
+      const [ngoRes, dispRes, donRes, profRes, impactRes] = await Promise.all([
+        supabase
+          .from("ngo_profiles")
+          .select("*")
+          .eq("profile_id", ngoId)
+          .maybeSingle(),
         supabase
           .from("dispatches")
           .select("*")
-          .eq("ngo_id", selectedNgoId)
+          .eq("ngo_id", ngoId)
           .order("matched_at", { ascending: false }),
         supabase.from("donations").select("*"),
-        supabase.from("impact_logs").select("dispatch_id, certificate_code").eq("ngo_id", selectedNgoId),
+        supabase.from("profiles").select("id, org_name, full_name"),
+        supabase
+          .from("impact_logs")
+          .select("dispatch_id, certificate_code")
+          .eq("ngo_id", ngoId),
       ]);
 
-      const profiles = profRes.data ?? [];
-      const ngoProfiles = ngoRes.data ?? [];
+      if (ngoRes.data) {
+        setHubMeta(ngoRes.data);
+        if (!editingCap) {
+          setTotalCap(String(ngoRes.data.total_capacity));
+          setRemainingCap(String(ngoRes.data.remaining_capacity));
+          setOpenUntil(String(ngoRes.data.open_until_hour));
+          setNightPickupOk(ngoRes.data.night_pickup_ok);
+          setCategories(ngoRes.data.accepted_categories);
+        }
+      }
 
       const profileMap = new Map();
-      profiles.forEach((p) => profileMap.set(p.id, p));
-
-      const hubList = ngoProfiles
-        .map((ngo) => {
-          const profile = profileMap.get(ngo.profile_id);
-          return profile ? { profile, ngo } : null;
-        })
-        .filter(Boolean)
-        .sort((a, b) =>
-          (a.profile.org_name ?? a.profile.full_name).localeCompare(
-            b.profile.org_name ?? b.profile.full_name
-          )
-        );
-
-      setHubs(hubList);
-      setRiders(profiles.filter((p) => p.role === "rider"));
-
-      const current = hubList.find((h) => h.profile.id === selectedNgoId);
-      if (current && !editingCap) {
-        setTotalCap(String(current.ngo.total_capacity));
-        setRemainingCap(String(current.ngo.remaining_capacity));
-        setOpenUntil(String(current.ngo.open_until_hour));
-        setNightPickupOk(current.ngo.night_pickup_ok);
-        setCategories(current.ngo.accepted_categories);
-      }
+      (profRes.data ?? []).forEach((p) => profileMap.set(p.id, p));
 
       const donationMap = new Map();
       (donRes.data ?? []).forEach((d) => donationMap.set(d.id, d));
 
       const certMap = new Map();
-      (impactRes.data ?? []).forEach((log) => certMap.set(log.dispatch_id, log.certificate_code));
+      (impactRes.data ?? []).forEach((log) =>
+        certMap.set(log.dispatch_id, log.certificate_code)
+      );
 
       const enriched = (dispRes.data ?? []).map((disp) => {
         const don = donationMap.get(disp.donation_id);
@@ -130,25 +125,28 @@ export function NgoPortal() {
     } finally {
       setLoading(false);
     }
-  }, [configured, selectedNgoId, editingCap]);
+  }, [configured, ngoId, editingCap]);
 
   useEffect(() => {
     fetchData();
-    if (!configured) return;
+    if (!configured || !ngoId) return;
 
     const supabase = createClient();
     const channel = supabase
-      .channel(`ngo-portal-${selectedNgoId}`)
+      .channel(`ngo-portal-${ngoId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "dispatches" }, fetchData)
       .on("postgres_changes", { event: "*", schema: "public", table: "donations" }, fetchData)
       .on("postgres_changes", { event: "*", schema: "public", table: "ngo_profiles" }, fetchData)
-      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, fetchData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, () => {
+        fetchData();
+        refreshProfile();
+      })
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [configured, selectedNgoId, fetchData]);
+  }, [configured, ngoId, fetchData, refreshProfile]);
 
   const toggleCategory = (cat) => {
     setCategories((prev) =>
@@ -196,7 +194,7 @@ export function NgoPortal() {
           open_until_hour: parsed.data.open_until_hour,
           night_pickup_ok: parsed.data.night_pickup_ok,
         })
-        .eq("profile_id", selectedNgoId);
+        .eq("profile_id", ngoId);
 
       if (error) throw error;
       setEditingCap(false);
@@ -214,18 +212,18 @@ export function NgoPortal() {
 
   const handleAccept = async (item) => {
     const mode = pickupModes[item.id] ?? "rider";
-    const assignedRiderId = mode === "rider" ? riders[0]?.id ?? null : null;
     setBusyId(item.id);
     setBanner(null);
 
     try {
       const supabase = createClient();
+      // Riders claim open jobs atomically via claim_rider_dispatch RPC (rider_id stays null here)
       const { data, error } = await supabase
         .from("dispatches")
         .update({
           status: "accepted",
           pickup_mode: mode,
-          rider_id: assignedRiderId,
+          rider_id: null,
           accepted_at: new Date().toISOString(),
         })
         .eq("id", item.id)
@@ -247,7 +245,7 @@ export function NgoPortal() {
         text:
           mode === "self"
             ? `Accepted ${item.assigned_servings} servings for NGO self-pickup.`
-            : `Accepted ${item.assigned_servings} servings and assigned a volunteer rider.`,
+            : `Accepted ${item.assigned_servings} servings. Posted to open Volunteer Rider queue.`,
       });
       await fetchData();
     } catch (err) {
@@ -278,7 +276,7 @@ export function NgoPortal() {
       } else if (data.expired) {
         setBanner({
           tone: "warn",
-          text: `${reason === "timed_out" ? "Timeout simulated" : "Dispatch rejected"}. Capacity restored to ${activeHub?.profile.org_name ?? "hub"}, and the donation was marked expired (no rematch created).`,
+          text: `${reason === "timed_out" ? "Timeout simulated" : "Dispatch rejected"}. Capacity restored to ${profile?.org_name ?? "hub"}, and the donation was marked expired (no rematch created).`,
         });
       } else if (data.rematch && data.rematch.dispatches_created > 0) {
         setBanner({
@@ -288,7 +286,7 @@ export function NgoPortal() {
       } else {
         setBanner({
           tone: "warn",
-          text: `Capacity restored to ${activeHub?.profile.org_name ?? "hub"}. No alternate NGO has free capacity right now.`,
+          text: `Capacity restored to ${profile?.org_name ?? "hub"}. No alternate NGO has free capacity right now.`,
         });
       }
       await fetchData();
@@ -328,42 +326,37 @@ export function NgoPortal() {
     }
   };
 
+  const hubName = profile?.org_name || profile?.full_name || "NGO Hub";
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[var(--ink-primary)]">
-            NGO & dastarkhwan hub
+            NGO &amp; dastarkhwan hub
           </h1>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            Manage night capacity, accept or escalate matches, and verify drop-offs.
+            {hubName} ({profile?.area ?? "Karachi"})
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {hubs.length > 0 ? (
-            <select
-              aria-label="Select demo NGO hub"
-              value={selectedNgoId}
-              onChange={(e) => {
-                setEditingCap(false);
-                setSelectedNgoId(e.target.value);
-              }}
-              className="h-9 px-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--ink-primary)]"
-            >
-              {hubs.map((h) => (
-                <option key={h.profile.id} value={h.profile.id}>
-                  {h.profile.org_name ?? h.profile.full_name} ({h.ngo.remaining_capacity}/{h.ngo.total_capacity})
-                </option>
-              ))}
-            </select>
-          ) : null}
-          <Button variant="secondary" size="sm" onClick={fetchData} disabled={loading}>
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
-          </Button>
-        </div>
+        <Button variant="secondary" size="sm" onClick={fetchData} disabled={loading}>
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          <span>Refresh</span>
+        </Button>
       </div>
+
+      {profile && !profile.verified ? (
+        <div className="flex items-start gap-2.5 p-4 rounded-[10px] bg-[var(--signal-warn-soft)] border border-[#F2D3A0] text-sm text-[var(--signal-warn)]">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">Pending Admin Verification</p>
+            <p className="text-xs mt-0.5">
+              Your hub is registered and can configure capacity now. An Administrator must verify your hub before it receives prioritized rescue matches on the live Karachi board.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       {banner ? (
         <div
@@ -385,16 +378,16 @@ export function NgoPortal() {
       ) : null}
 
       {/* NGO Capacity Panel */}
-      {activeHub ? (
+      {hubMeta ? (
         <Card className="flex flex-col gap-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h2 className="text-base font-semibold text-[var(--ink-primary)]">
-                {activeHub.profile.org_name ?? activeHub.profile.full_name}
+                {hubName}
               </h2>
-              <Badge tone={activeHub.profile.verified ? "brand" : "warn"}>
+              <Badge tone={profile?.verified ? "brand" : "warn"}>
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{activeHub.profile.verified ? "Verified hub" : "Pending verification"}</span>
+                <span>{profile?.verified ? "Verified hub" : "Pending verification"}</span>
               </Badge>
             </div>
             <Button
@@ -411,23 +404,23 @@ export function NgoPortal() {
               <div>
                 <p className="text-xs text-[var(--ink-muted)]">Total capacity</p>
                 <p className="text-2xl font-bold text-[var(--ink-primary)] tabular-nums mt-0.5">
-                  {activeHub.ngo.total_capacity}
+                  {hubMeta.total_capacity}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-[var(--ink-muted)]">Remaining tonight</p>
                 <p className="text-2xl font-bold text-[var(--accent-brand)] tabular-nums mt-0.5">
-                  {activeHub.ngo.remaining_capacity}
+                  {hubMeta.remaining_capacity}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-[var(--ink-muted)]">Pickup hours</p>
                 <p className="text-sm font-semibold text-[var(--ink-primary)] mt-1 flex items-center gap-1.5">
                   <Clock className="w-4 h-4 text-[var(--ink-muted)]" />
-                  <span>Open until {formatHourLabel(activeHub.ngo.open_until_hour)}</span>
+                  <span>Open until {formatHourLabel(hubMeta.open_until_hour)}</span>
                 </p>
                 <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                  {activeHub.ngo.accepted_categories.join(", ")}
+                  {(hubMeta.accepted_categories ?? []).join(", ")}
                 </p>
               </div>
             </div>
@@ -515,7 +508,7 @@ export function NgoPortal() {
           </Card>
         ) : dispatches.length === 0 ? (
           <Card className="py-10 text-center text-sm text-[var(--ink-secondary)]">
-            No dispatches assigned to this NGO hub yet. Post a donation from /donor to see live split-dispatch matches.
+            No dispatches assigned to {hubName} yet. When donors post matching surplus food, split-dispatches appear here live.
           </Card>
         ) : (
           dispatches.map((item) => {
@@ -623,7 +616,7 @@ export function NgoPortal() {
                         disabled={busy}
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Simulate Timeout & Rematch</span>
+                        <span>Simulate Timeout &amp; Rematch</span>
                       </Button>
                     </div>
                   </div>
@@ -636,7 +629,9 @@ export function NgoPortal() {
                       subtitle={
                         item.pickup_mode === "self"
                           ? "Use this OTP to mark NGO self-pickup delivered."
-                          : `Show this QR or OTP to ${item.rider_name ?? "the assigned rider"} at drop-off.`
+                          : item.rider_name
+                          ? `Show this QR or OTP to ${item.rider_name} at drop-off.`
+                          : "Waiting for a volunteer rider to claim this pickup."
                       }
                       qrToken={item.dropoff_qr_token}
                       otp={item.dropoff_otp}
@@ -650,7 +645,7 @@ export function NgoPortal() {
                           disabled={busy}
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Simulate Timeout & Rematch</span>
+                          <span>Simulate Timeout &amp; Rematch</span>
                         </Button>
                       ) : null}
                       <Button size="sm" onClick={() => setVerifyDispatch(item)}>

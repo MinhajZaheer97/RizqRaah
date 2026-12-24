@@ -1,5 +1,10 @@
+import { RoleGuard } from "@/components/auth/RoleGuard";
 import { DonorPortal } from "@/components/donor/DonorPortal";
 
 export default function DonorPage() {
-  return <DonorPortal />;
+  return (
+    <RoleGuard requiredRole="donor">
+      <DonorPortal />
+    </RoleGuard>
+  );
 }

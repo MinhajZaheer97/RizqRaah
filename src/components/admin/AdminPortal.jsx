@@ -35,6 +35,7 @@ function getDispatchStep(status) {
 export function AdminPortal() {
   const configured = isSupabaseConfigured();
   const [ngos, setNgos] = useState([]);
+  const [counts, setCounts] = useState({ donors: 0, ngos: 0, riders: 0 });
   const [dispatches, setDispatches] = useState([]);
   const [certMap, setCertMap] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
@@ -51,7 +52,7 @@ export function AdminPortal() {
     try {
       const supabase = createClient();
       const [profRes, ngoRes, dispRes, impactRes] = await Promise.all([
-        supabase.from("profiles").select("*").eq("role", "ngo"),
+        supabase.from("profiles").select("*"),
         supabase.from("ngo_profiles").select("*"),
         supabase
           .from("public_dispatches_view")
@@ -61,10 +62,18 @@ export function AdminPortal() {
         supabase.from("impact_logs").select("dispatch_id, certificate_code"),
       ]);
 
+      const allProfiles = profRes.data ?? [];
+      setCounts({
+        donors: allProfiles.filter((p) => p.role === "donor").length,
+        ngos: allProfiles.filter((p) => p.role === "ngo").length,
+        riders: allProfiles.filter((p) => p.role === "rider").length,
+      });
+
       const ngoMeta = new Map();
       (ngoRes.data ?? []).forEach((n) => ngoMeta.set(n.profile_id, n));
 
-      const rows = (profRes.data ?? [])
+      const rows = allProfiles
+        .filter((p) => p.role === "ngo")
         .map((profile) => {
           const ngo = ngoMeta.get(profile.id);
           return ngo ? { profile, ngo } : null;
@@ -167,6 +176,28 @@ export function AdminPortal() {
           <span>{banner.text}</span>
         </div>
       ) : null}
+
+      {/* Role Directory Summary Counts */}
+      <div className="grid grid-cols-3 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[12px] overflow-hidden divide-x divide-[var(--border-hairline)]">
+        <div className="p-4">
+          <p className="text-xs text-[var(--ink-muted)]">Donors</p>
+          <p className="text-2xl font-bold text-[var(--ink-primary)] tabular-nums mt-0.5">
+            {counts.donors}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-[var(--ink-muted)]">NGO Hubs</p>
+          <p className="text-2xl font-bold text-[var(--accent-brand)] tabular-nums mt-0.5">
+            {counts.ngos}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-[var(--ink-muted)]">Riders</p>
+          <p className="text-2xl font-bold text-[var(--signal-route)] tabular-nums mt-0.5">
+            {counts.riders}
+          </p>
+        </div>
+      </div>
 
       {/* NGO Verification Directory */}
       <Card padding="none" className="overflow-hidden">

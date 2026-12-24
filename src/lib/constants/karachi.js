@@ -10,30 +10,3 @@ export const KARACHI_ZONES = [
   { name: "PECHS", lat: 24.8719, lng: 67.0595 },
   { name: "North Nazimabad", lat: 24.9372, lng: 67.0422 },
 ];
-
-export const DEMO_PROFILES = {
-  donor: {
-    id: "11111111-1111-4111-8111-111111111101",
-    label: "Royal Palm Shaadi Hall",
-    area: "Gulshan-e-Iqbal",
-    role: "donor",
-  },
-  ngo: {
-    id: "22222222-2222-4222-8222-222222222201",
-    label: "Saylani Dastarkhwan Gulshan",
-    area: "Gulshan-e-Iqbal",
-    role: "ngo",
-  },
-  rider: {
-    id: "33333333-3333-4333-8333-333333333301",
-    label: "Bilal Ahmed (Rider)",
-    area: "Bahadurabad",
-    role: "rider",
-  },
-  admin: {
-    id: "44444444-4444-4444-8444-444444444401",
-    label: "RizqRaah Dispatch Ops",
-    area: "Shahrah-e-Faisal",
-    role: "admin",
-  },
-};

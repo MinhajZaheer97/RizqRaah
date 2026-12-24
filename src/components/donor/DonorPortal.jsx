@@ -3,14 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
+  Clock,
+  CloudSun,
   FileCheck2,
   ImagePlus,
   Loader2,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -18,7 +24,7 @@ import { Field, inputClassName, textareaClassName } from "@/components/ui/Field"
 import { ExpiryCountdown } from "@/components/domain/ExpiryCountdown";
 import { ImpactCertificate } from "@/components/domain/ImpactCertificate";
 import { StatusTimeline } from "@/components/domain/StatusTimeline";
-import { DEMO_PROFILES, KARACHI_ZONES } from "@/lib/constants/karachi";
+import { KARACHI_ZONES } from "@/lib/constants/karachi";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { donationFormSchema } from "@/lib/validation/schemas";
 
@@ -26,6 +32,50 @@ function toDatetimeLocalValue(hoursFromNow) {
   const target = new Date(Date.now() + hoursFromNow * 3600 * 1000);
   const offsetMs = target.getTimezoneOffset() * 60 * 1000;
   return new Date(target.getTime() - offsetMs).toISOString().slice(0, 16);
+}
+
+function toPktDatetimeLocalValue(minutesFromNow) {
+  const target = new Date(Date.now() + minutesFromNow * 60 * 1000);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(target);
+
+  const get = (type) => parts.find((p) => p.type === type)?.value ?? "00";
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}`;
+}
+
+function buildHygieneNotesWithSafetyTag(rawNotes, safetyVerdict) {
+  const cleanedBase = (rawNotes ?? "")
+    .replace(/\s*\[Safety:[^\]]*\]/gi, "")
+    .trim();
+
+  if (!safetyVerdict?.safety_risk) {
+    return cleanedBase.slice(0, 400);
+  }
+
+  const label =
+    safetyVerdict.safety_risk.charAt(0).toUpperCase() +
+    safetyVerdict.safety_risk.slice(1);
+  const tag = safetyVerdict.weather
+    ? `[Safety: ${label} | ${safetyVerdict.weather.temperature_c}°C, ${safetyVerdict.weather.humidity_pct}% RH]`
+    : `[Safety: ${label}]`;
+
+  if (!cleanedBase) return tag;
+
+  const maxBaseLen = Math.max(0, 400 - tag.length - 1);
+  const trimmedBase =
+    cleanedBase.length > maxBaseLen
+      ? cleanedBase.slice(0, maxBaseLen).trim()
+      : cleanedBase;
+
+  return trimmedBase ? `${trimmedBase} ${tag}` : tag;
 }
 
 function getStepIndex(donation) {
@@ -64,13 +114,17 @@ function getStatusBadge(status) {
 }
 
 export function DonorPortal() {
-  const donorId = DEMO_PROFILES.donor.id;
+  const { profile } = useAuth();
+  const donorId = profile?.id ?? null;
+  const donorLabel = profile?.org_name || profile?.full_name || "Donor";
   const configured = isSupabaseConfigured();
 
   // AI intake state
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiMessage, setAiMessage] = useState(null);
+  const [safetyVerdict, setSafetyVerdict] = useState(null);
+  const [expiryTouched, setExpiryTouched] = useState(false);
 
   // Photo state
   const [photoFile, setPhotoFile] = useState(null);
@@ -84,7 +138,7 @@ export function DonorPortal() {
   const [storageType, setStorageType] = useState("Hot");
   const [packagingCount, setPackagingCount] = useState("2");
   const [servingsTotal, setServingsTotal] = useState("150");
-  const [area, setArea] = useState(KARACHI_ZONES[0].name);
+  const [area, setArea] = useState(profile?.area || KARACHI_ZONES[0].name);
   const [expiresAt, setExpiresAt] = useState(() => toDatetimeLocalValue(3));
   const [hygieneNotes, setHygieneNotes] = useState("");
   const [aiAssisted, setAiAssisted] = useState(false);
@@ -98,10 +152,12 @@ export function DonorPortal() {
   const [activeCertificate, setActiveCertificate] = useState(null);
 
   const selectedZone =
-    KARACHI_ZONES.find((z) => z.name === area) ?? KARACHI_ZONES[0];
+    area === profile?.area && Number.isFinite(profile?.lat) && Number.isFinite(profile?.lng)
+      ? { name: profile.area, lat: profile.lat, lng: profile.lng }
+      : KARACHI_ZONES.find((z) => z.name === area) ?? KARACHI_ZONES[0];
 
   const fetchDonations = useCallback(async () => {
-    if (!configured) {
+    if (!configured || !donorId) {
       setLoadingList(false);
       return;
     }
@@ -230,6 +286,7 @@ export function DonorPortal() {
 
     setAiLoading(true);
     setAiMessage(null);
+    setSafetyVerdict(null);
     try {
       const res = await fetch("/api/analyze", {
         method: "POST",
@@ -258,13 +315,28 @@ export function DonorPortal() {
       setStorageType(d.storage_type);
       setServingsTotal(String(d.estimated_servings));
       setPackagingCount(String(d.packaging_count));
-      setExpiresAt(toDatetimeLocalValue(d.expiry_hours_from_now));
+      if (!expiryTouched) {
+        setExpiresAt(toDatetimeLocalValue(d.expiry_hours_from_now));
+      }
       setHygieneNotes(d.hygiene_notes);
       setAiAssisted(true);
       setFieldErrors({});
+
+      if (d.safety_risk || d.safety_advice || d.recommended_max_minutes !== undefined) {
+        setSafetyVerdict({
+          safety_risk: d.safety_risk ?? "moderate",
+          recommended_max_minutes: d.recommended_max_minutes,
+          safety_advice: d.safety_advice ?? "",
+          suitable_for: d.suitable_for ?? "human_consumption",
+          weather: json.weather ?? null,
+        });
+      }
+
       setAiMessage({
         tone: "brand",
-        text: `Form pre-filled (${d.expiry_risk} expiry risk). Review and edit any field before posting.`,
+        text: expiryTouched
+          ? `Form pre-filled (${d.expiry_risk} expiry risk). Kept your custom best-before time.`
+          : `Form pre-filled (${d.expiry_risk} expiry risk). Review and edit any field before posting.`,
       });
     } catch {
       setAiMessage({
@@ -301,6 +373,11 @@ export function DonorPortal() {
       return;
     }
 
+    const combinedHygieneNotes = buildHygieneNotesWithSafetyTag(
+      hygieneNotes,
+      safetyVerdict
+    );
+
     const parsed = donationFormSchema.safeParse({
       title,
       description,
@@ -312,7 +389,7 @@ export function DonorPortal() {
       lat: selectedZone.lat,
       lng: selectedZone.lng,
       expires_at: expiryDate.toISOString(),
-      hygiene_notes: hygieneNotes,
+      hygiene_notes: combinedHygieneNotes,
       ai_assisted: aiAssisted,
     });
 
@@ -416,6 +493,8 @@ export function DonorPortal() {
       setAiPrompt("");
       setHygieneNotes("");
       setAiAssisted(false);
+      setSafetyVerdict(null);
+      setExpiryTouched(false);
       clearPhoto();
       setExpiresAt(toDatetimeLocalValue(3));
       await fetchDonations();
@@ -437,7 +516,7 @@ export function DonorPortal() {
             Donor portal
           </h1>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            {DEMO_PROFILES.donor.label} ({DEMO_PROFILES.donor.area})
+            {donorLabel} ({area})
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={fetchDonations} disabled={loadingList}>
@@ -499,6 +578,108 @@ export function DonorPortal() {
               </p>
             ) : null}
           </div>
+
+          {safetyVerdict ? (
+            <div
+              className={`p-4 rounded-[10px] border flex flex-col gap-3 ${
+                safetyVerdict.suitable_for === "animal_feed_or_compost" ||
+                safetyVerdict.safety_risk === "high"
+                  ? "bg-[var(--signal-urgent-soft)] border-[#F2BDBD]"
+                  : safetyVerdict.safety_risk === "moderate"
+                  ? "bg-[var(--signal-warn-soft)] border-[#F2D3A0]"
+                  : "bg-[var(--accent-brand-soft)] border-[#B8DEC9]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {safetyVerdict.suitable_for === "animal_feed_or_compost" ||
+                  safetyVerdict.safety_risk === "high" ? (
+                    <ShieldAlert className="w-4 h-4 text-[var(--signal-urgent)] shrink-0" />
+                  ) : safetyVerdict.safety_risk === "moderate" ? (
+                    <AlertTriangle className="w-4 h-4 text-[var(--signal-warn)] shrink-0" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 text-[var(--accent-brand)] shrink-0" />
+                  )}
+                  <span className="text-sm font-semibold text-[var(--ink-primary)]">
+                    Food safety verdict
+                  </span>
+                  <Badge
+                    tone={
+                      safetyVerdict.safety_risk === "high"
+                        ? "urgent"
+                        : safetyVerdict.safety_risk === "moderate"
+                        ? "warn"
+                        : "brand"
+                    }
+                  >
+                    {safetyVerdict.safety_risk.charAt(0).toUpperCase() +
+                      safetyVerdict.safety_risk.slice(1)}{" "}
+                    risk
+                  </Badge>
+                </div>
+
+                {safetyVerdict.weather ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--ink-primary)] tabular-nums">
+                    <CloudSun className="w-3.5 h-3.5 text-[var(--signal-route)] shrink-0" />
+                    <span>
+                      Karachi: {safetyVerdict.weather.temperature_c}°C •{" "}
+                      {safetyVerdict.weather.humidity_pct}% humidity (Open-Meteo)
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+
+              {safetyVerdict.suitable_for === "animal_feed_or_compost" ? (
+                <div className="p-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[#F2BDBD] text-xs font-semibold text-[var(--signal-urgent)] flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Do NOT route this batch to human Dastarkhwan kitchens. Consider safe animal feed or composting instead.
+                  </span>
+                </div>
+              ) : null}
+
+              {safetyVerdict.safety_advice ? (
+                <p className="text-xs text-[var(--ink-primary)] leading-relaxed">
+                  {safetyVerdict.safety_advice}
+                </p>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--ink-primary)]/10">
+                <span className="text-[11px] text-[var(--ink-muted)]">
+                  Weather data by{" "}
+                  <a
+                    href="https://open-meteo.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 hover:text-[var(--ink-primary)]"
+                  >
+                    Open-Meteo
+                  </a>
+                </span>
+
+                {safetyVerdict.suitable_for !== "animal_feed_or_compost" &&
+                safetyVerdict.recommended_max_minutes > 0 ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setExpiresAt(
+                        toPktDatetimeLocalValue(safetyVerdict.recommended_max_minutes)
+                      );
+                      setExpiryTouched(true);
+                      setFieldErrors((prev) => ({ ...prev, expires_at: "" }));
+                    }}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      Apply safe window ({safetyVerdict.recommended_max_minutes} min)
+                    </span>
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -592,7 +773,10 @@ export function DonorPortal() {
                 id="donor-expiry"
                 type="datetime-local"
                 value={expiresAt}
-                onChange={(e) => setExpiresAt(e.target.value)}
+                onChange={(e) => {
+                  setExpiresAt(e.target.value);
+                  setExpiryTouched(true);
+                }}
                 className={inputClassName}
               />
             </Field>
@@ -776,7 +960,7 @@ export function DonorPortal() {
                                 onClick={() =>
                                   setActiveCertificate({
                                     certificateCode: disp.certificate_code,
-                                    donorName: DEMO_PROFILES.donor.label,
+                                    donorName: donorLabel,
                                     ngoName: disp.ngo_name ?? "Verified NGO",
                                     mealsDelivered: disp.assigned_servings,
                                     rescueMinutes: disp.rescue_minutes ?? 0,

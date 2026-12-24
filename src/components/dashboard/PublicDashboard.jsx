@@ -42,34 +42,16 @@ export function PublicDashboard() {
 
     try {
       const supabase = createClient();
-      const [viewRes, impactRes, ngoRes] = await Promise.all([
-        // Strictly query public_dispatches_view (no phone, OTPs, or QR tokens)
-        supabase
-          .from("public_dispatches_view")
-          .select("*")
-          .order("matched_at", { ascending: false })
-          .limit(30),
-        supabase.from("impact_logs").select("meals_delivered, rescue_minutes"),
-        supabase
-          .from("profiles")
-          .select("id")
-          .eq("role", "ngo")
-          .eq("verified", true),
-      ]);
+      // Safe SECURITY DEFINER RPC returns zero PII (no phone, OTPs, or QR tokens)
+      const { data, error } = await supabase.rpc("get_public_transparency_snapshot");
 
-      if (!viewRes.error && viewRes.data) {
-        setRows(viewRes.data);
+      if (!error && data) {
+        setRows(Array.isArray(data.dispatches) ? data.dispatches : []);
+        const kpis = data.kpis ?? {};
+        setMealsRescued(Number(kpis.meals_rescued) || 0);
+        setAvgRescueMinutes(Number(kpis.avg_rescue_minutes) || 0);
+        setVerifiedNgos(Number(kpis.verified_ngos) || 0);
       }
-
-      const logs = impactRes.data ?? [];
-      const totalMeals = logs.reduce((acc, l) => acc + (l.meals_delivered ?? 0), 0);
-      const avgMins =
-        logs.length > 0
-          ? Math.round(logs.reduce((acc, l) => acc + (l.rescue_minutes ?? 0), 0) / logs.length)
-          : 0;
-      setMealsRescued(totalMeals);
-      setAvgRescueMinutes(avgMins);
-      setVerifiedNgos((ngoRes.data ?? []).length);
     } finally {
       setLoading(false);
     }
@@ -79,19 +61,11 @@ export function PublicDashboard() {
     fetchPublicData();
     if (!configured) return;
 
-    const supabase = createClient();
-    // Subscribe to base tables because views do not emit Realtime events directly
-    const channel = supabase
-      .channel("public-transparency-live")
-      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, fetchPublicData)
-      .on("postgres_changes", { event: "*", schema: "public", table: "donations" }, fetchPublicData)
-      .on("postgres_changes", { event: "*", schema: "public", table: "dispatches" }, fetchPublicData)
-      .on("postgres_changes", { event: "*", schema: "public", table: "impact_logs" }, fetchPublicData)
-      .on("postgres_changes", { event: "*", schema: "public", table: "ngo_profiles" }, fetchPublicData)
-      .subscribe();
+    // Periodic refresh for anon public viewers (since RLS scopes Realtime postgres_changes)
+    const intervalId = window.setInterval(fetchPublicData, 15_000);
 
     return () => {
-      supabase.removeChannel(channel);
+      window.clearInterval(intervalId);
     };
   }, [configured, fetchPublicData]);
 
@@ -176,7 +150,7 @@ export function PublicDashboard() {
             <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
               Live dispatch feed
             </h2>
-            <span className="text-xs text-[var(--ink-muted)]">Realtime synced</span>
+            <span className="text-xs text-[var(--ink-muted)]">Auto-refreshed</span>
           </div>
 
           {loading ? (
