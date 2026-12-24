@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --bg-canvas: #F6F8F5;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EEF2EC;
+  --border-hairline: #DDE3DC;
+  --border-strong: #C3CEC1;
+  --ink-primary: #132018;
+  --ink-secondary: #415147;
+  --ink-muted: #526258;
+  --accent-brand: #0E6B47;
+  --accent-brand-hover: #0B5639;
+  --accent-brand-soft: #E6F2EC;
+  --signal-route: #1D5B79;
+  --signal-route-soft: #E8F1F5;
+  --signal-warn: #B45309;
+  --signal-warn-soft: #FEF3E2;
+  --signal-urgent: #B91C1C;
+  --signal-urgent-soft: #FDECEC;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: var(--accent-brand-soft);
+  color: var(--ink-primary);
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent-brand);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Custom subtle scrollbars matched to palette */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* Clean print rules for CSR Impact Certificate */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
